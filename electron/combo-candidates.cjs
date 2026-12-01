@@ -39,31 +39,37 @@ async function checkCandidateAccess(ses, timeoutMs = 15000) {
   );
 }
 
-async function checkCandidateUploadAccess(ses, timeoutMs = 15000) {
+async function readCandidateUploadAccess(ses, signal) {
+  const result = await fetchEditorResponse(ses, uploadApi(), {
+    credentials: "include",
+    redirect: "manual",
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (result.authenticationRequired) return null;
+  if (result.body?.allowed !== true) throw new Error("Invalid combo upload access response.");
+  return true;
+}
+
+function checkCandidateUploadAccess(ses, timeoutMs = 15000) {
   return publisherReadWithRecovery(
     ses,
     "Combo upload sign-in check",
-    async (signal) => {
-      const result = await fetchEditorResponse(ses, uploadApi(), {
-        credentials: "include",
-        redirect: "manual",
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-        signal,
-      });
-      if (result.authenticationRequired) return null;
-      if (result.body?.allowed !== true) throw new Error("Invalid combo upload access response.");
-      return true;
-    },
+    (signal) => readCandidateUploadAccess(ses, signal),
     timeoutMs,
   );
 }
 
-async function candidateServiceStatus() {
-  const response = await fetch(`${getCatalogOrigin()}/health`, { cache: "no-store" });
-  if (!response.ok) return { available: false };
-  const health = await response.json();
-  return { available: health?.features?.comboCandidates === true };
+async function candidateUploadAccess(ses = publisherSession()) {
+  try {
+    return await publisherRequestWithTimeout("Combo upload access check", (signal) =>
+      readCandidateUploadAccess(ses, signal),
+    );
+  } catch (error) {
+    if (error?.message === "Combo upload permission required.") return false;
+    throw error;
+  }
 }
 
 async function requestComboUploadAccess(ses = publisherSession()) {
@@ -468,7 +474,7 @@ module.exports = {
   requestCandidateEditor,
   checkCandidateAccess,
   checkCandidateUploadAccess,
-  candidateServiceStatus,
+  candidateUploadAccess,
   requestComboUploadAccess,
   submitComboCandidate,
   listComboCandidates,

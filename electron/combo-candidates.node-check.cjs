@@ -11,6 +11,7 @@ const {
   requestCandidateEditor,
   checkCandidateAccess,
   checkCandidateUploadAccess,
+  candidateUploadAccess,
   listComboCandidates,
   downloadComboCandidate,
 } = require("./combo-candidates.cjs");
@@ -31,6 +32,22 @@ void test("upload access request uses the signed-in catalog session", async () =
   assert.equal(requests[0].options.method, "POST");
   assert.equal(requests[0].options.credentials, "include");
   assert.equal(requests[0].options.headers["X-Labatar-Access-Request"], "1");
+});
+
+void test("only an explicit upload permission denial marks the account as denied", async () => {
+  const ses = { fetch: async () => Response.json({ allowed: true }) };
+  assert.equal(await candidateUploadAccess(ses), true);
+
+  ses.fetch = async () =>
+    Response.json({ error: "Combo upload permission required." }, { status: 403 });
+  assert.equal(await candidateUploadAccess(ses), false);
+
+  ses.fetch = async () => Response.json({ error: "Sign in." }, { status: 401 });
+  assert.equal(await candidateUploadAccess(ses), null);
+
+  ses.fetch = async () =>
+    Response.json({ error: "Candidate video storage is unavailable." }, { status: 503 });
+  await assert.rejects(candidateUploadAccess(ses), /Candidate video storage is unavailable/);
 });
 
 void test("candidate list closes stalled session connections and retries its read once", async () => {

@@ -690,16 +690,29 @@ function lacksSubmissionDetails(item: Pick<ComboItem, "damage" | "screenPosition
   return !item.damage.trim() || !isComboScreenPosition(item.screenPosition);
 }
 
+function submissionRouteError(route: string): string | null {
+  return route.length > 2000
+    ? "Use at most 2,000 characters for the route."
+    : comboRouteFormatError(route);
+}
+
+function submissionDamageError(damage: string): string | null {
+  if (!damage.trim()) return "Enter damage before submitting or publishing.";
+  return damage.trim().length > 100 ? "Use at most 100 characters for damage." : null;
+}
+
 function LocalComboDialog({
   draft,
   personal,
   highlightSubmissionFields,
+  onChooseSubmissionRecording,
   onClose,
   onSave,
 }: {
   draft: LocalCombo | null;
   personal: PersonalComboEntry;
   highlightSubmissionFields: boolean;
+  onChooseSubmissionRecording?: () => void;
   onClose: () => void;
   onSave: (combo: LocalCombo, personal: PersonalComboEntry) => void;
 }) {
@@ -715,19 +728,24 @@ function LocalComboDialog({
   }, [draft]);
   if (!draft || !form) return <Dialog open={false} onClose={onClose} />;
   const positionInvalid = highlightSubmissionFields && !isComboScreenPosition(form.screenPosition);
-  const damageInvalid = highlightSubmissionFields && !form.damage.trim();
+  const damageError = highlightSubmissionFields ? submissionDamageError(form.damage) : null;
+  const routeError = highlightSubmissionFields ? submissionRouteError(form.route) : null;
   const update = <K extends keyof LocalCombo>(key: K, value: LocalCombo[K]) =>
     setForm((old) => (old ? { ...old, [key]: value } : old));
   const save = (event: FormEvent) => {
     event.preventDefault();
     const route = formatComboRoute(form.route);
     const pendingRoute = form.recordingDraft === true && !route;
-    const routeError = pendingRoute ? null : comboRouteFormatError(route);
-    if (routeError) {
-      setFormError(routeError);
+    const saveRouteError = highlightSubmissionFields
+      ? submissionRouteError(route)
+      : pendingRoute
+        ? null
+        : comboRouteFormatError(route);
+    if (saveRouteError) {
+      setFormError(saveRouteError);
       return;
     }
-    if (positionInvalid || damageInvalid) {
+    if (positionInvalid || damageError) {
       setFormError("Complete the highlighted fields before submitting or publishing.");
       return;
     }
@@ -791,6 +809,19 @@ function LocalComboDialog({
                 : "Add my combo"}
         </DialogTitle>
         <DialogContent dividers>
+          {onChooseSubmissionRecording && (
+            <Alert
+              severity="error"
+              sx={{ mb: 2 }}
+              action={
+                <Button color="inherit" size="small" onClick={onChooseSubmissionRecording}>
+                  Link local MP4
+                </Button>
+              }
+            >
+              Link an available local MP4 before submitting this combo.
+            </Alert>
+          )}
           {form.routeSource && (
             <Alert severity="info" sx={{ mb: 2 }}>
               The route is suggested from controller button presses, assuming you face right. The
@@ -839,7 +870,11 @@ function LocalComboDialog({
               required={!form.recordingDraft}
               value={form.route}
               onChange={(e) => update("route", e.target.value)}
-              helperText={`Saved routes use one space between moves; ~ marks a stance followup. Inputs use casing like 2B and j.2C. Input starter: ${comboStarterFromRoute(form.route, form.publishedBase?.starterIsNonAttackStance ?? false) || "Enter a route"}`}
+              error={Boolean(routeError)}
+              helperText={
+                routeError ??
+                `Saved routes use one space between moves; ~ marks a stance followup. Inputs use casing like 2B and j.2C. Input starter: ${comboStarterFromRoute(form.route, form.publishedBase?.starterIsNonAttackStance ?? false) || "Enter a route"}`
+              }
               sx={{ gridColumn: { sm: "span 2" } }}
             />
             <TextField
@@ -898,10 +933,8 @@ function LocalComboDialog({
             <TextField
               label="Damage"
               value={form.damage}
-              error={damageInvalid}
-              helperText={
-                damageInvalid ? "Enter damage before submitting or publishing." : undefined
-              }
+              error={Boolean(damageError)}
+              helperText={damageError}
               onChange={(e) => update("damage", e.target.value)}
             />
             <ComboCharacterCompatibilityFields
@@ -1698,8 +1731,13 @@ export function CombosPage({
         : { ...old, characterId, supportId: supportId ?? "", starter: "" },
     );
   }, [characterId, supportId, readOnly]);
-  const [localDraft, setLocalDraft] = useState<LocalCombo | null>(null);
-  const [highlightSubmissionFields, setHighlightSubmissionFields] = useState(false);
+  const [localEditor, setLocalEditor] = useState<{
+    draft: LocalCombo;
+    highlightSubmissionFields: boolean;
+    submissionSourceId: string | null;
+  } | null>(null);
+  const localDraft = localEditor?.draft ?? null;
+  const submissionSourceId = localEditor?.submissionSourceId;
   const [routeAudit, setRouteAudit] = useState<
     | { id: string; source: ComboItem["source"]; route: string; suggested: string; error: string }[]
     | null
@@ -1714,10 +1752,10 @@ export function CombosPage({
     onSourceDataChange?.(workspace.localCombos, candidatesLoaded ? upstreamCandidates : []);
   }, [onSourceDataChange, workspace.localCombos, candidatesLoaded, upstreamCandidates]);
   const [candidatesLoading, setCandidatesLoading] = useState(false);
-  const [candidateAvailable, setCandidateAvailable] = useState(false);
   const [candidateSubmitting, setCandidateSubmitting] = useState(false);
   const [candidateRequestingAccess, setCandidateRequestingAccess] = useState(false);
   const [candidateAccessDenied, setCandidateAccessDenied] = useState(false);
+  const candidateAccessCheckId = useRef(0);
   const [candidateProgress, setCandidateProgress] = useState<number | null>(null);
   const [candidateError, setCandidateError] = useState("");
   const [candidateDownloadError, setCandidateDownloadError] = useState("");
@@ -1962,21 +2000,23 @@ export function CombosPage({
       },
     );
   }, []);
+  const refreshCandidateUploadAccess = useCallback(async () => {
+    const api = window.electronAPI?.comboCandidates;
+    if (!api) return;
+    const checkId = ++candidateAccessCheckId.current;
+    const allowed = await api.uploadAccess().catch(() => null);
+    if (checkId === candidateAccessCheckId.current) setCandidateAccessDenied(allowed === false);
+  }, []);
   useEffect(() => {
-    if (!active) return;
-    let cancelled = false;
-    void window.electronAPI?.comboCandidates
-      ?.status()
-      .then((status) => {
-        if (!cancelled) setCandidateAvailable(status.available);
-      })
-      .catch(() => {
-        if (!cancelled) setCandidateAvailable(false);
-      });
+    if (!active || readOnly || candidateSubmitting) return;
+    void refreshCandidateUploadAccess();
+    const onFocus = () => void refreshCandidateUploadAccess();
+    window.addEventListener("focus", onFocus);
     return () => {
-      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      candidateAccessCheckId.current += 1;
     };
-  }, [active]);
+  }, [active, readOnly, candidateSubmitting, refreshCandidateUploadAccess]);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -2780,16 +2820,27 @@ export function CombosPage({
     const videoId = youtubeVideoId(combo.youtubeUrl);
     return videoId && removed.includes(videoId) ? { ...combo, youtubeUrl: "" } : combo;
   };
-  const openLocalEdit = (combo: LocalCombo, highlightRequiredFields = false) => {
-    setHighlightSubmissionFields(highlightRequiredFields);
-    setLocalDraft(localComboWithVisibleVideo(combo));
+  const openLocalEdit = (
+    combo: LocalCombo,
+    highlightRequiredFields = false,
+    sourceId: string | null = null,
+  ) => {
+    setLocalEditor({
+      draft: localComboWithVisibleVideo(combo),
+      highlightSubmissionFields: highlightRequiredFields,
+      submissionSourceId: sourceId,
+    });
   };
   const savedRevisionFor = (publishedId: string) =>
     workspace.localCombos.find((combo) => combo.originCatalog && combo.publishedId === publishedId);
-  const openRevisionDraft = (item: ComboItem, highlightRequiredFields = false) => {
+  const openRevisionDraft = (
+    item: ComboItem,
+    highlightRequiredFields = false,
+    sourceId: string | null = null,
+  ) => {
     if (!item.published) return;
     const existing = savedRevisionFor(item.id);
-    if (existing) return openLocalEdit(existing, highlightRequiredFields);
+    if (existing) return openLocalEdit(existing, highlightRequiredFields, sourceId);
     const draft = localRevisionDraft(item, `local-${crypto.randomUUID()}`);
     if (!draft) {
       setMessage(
@@ -2797,7 +2848,7 @@ export function CombosPage({
       );
       return;
     }
-    openLocalEdit(draft, highlightRequiredFields);
+    openLocalEdit(draft, highlightRequiredFields, sourceId);
   };
   const openSubmissionEditorIfNeeded = (item: ComboItem): boolean => {
     if (!lacksSubmissionDetails(item)) return false;
@@ -2811,9 +2862,19 @@ export function CombosPage({
     if (openSubmissionEditorIfNeeded(item)) return;
     setPublishId(item.id);
   };
+  const candidateUploadRecording = (comboId: string) => {
+    const recording = recordingsById.get(workspace.recordingLinks[comboId]?.recordingId ?? "");
+    return recording && isLocalMp4(recording) ? recording : null;
+  };
   const saveLocal = (combo: LocalCombo, personal: PersonalComboEntry) => {
     const id = combo.id || `local-${crypto.randomUUID()}`;
     const restoredVideoId = youtubeVideoId(combo.youtubeUrl);
+    const inheritedRecordingLink =
+      submissionSourceId &&
+      !candidateUploadRecording(id) &&
+      candidateUploadRecording(submissionSourceId)
+        ? workspace.recordingLinks[submissionSourceId]
+        : undefined;
     setWorkspace((old) => {
       const entries = { ...old.entries };
       if (combo.originCatalog) delete entries[id];
@@ -2837,6 +2898,9 @@ export function CombosPage({
         ...old,
         localCombos: [...old.localCombos.filter((item) => item.id !== id), { ...combo, id }],
         entries,
+        recordingLinks: inheritedRecordingLink
+          ? { ...old.recordingLinks, [id]: inheritedRecordingLink }
+          : old.recordingLinks,
         removedYouTubeVideoIds,
         characterId: combo.characterId,
         supportId: combo.supportId,
@@ -2844,8 +2908,7 @@ export function CombosPage({
       };
     });
     setSelectedId(id);
-    setLocalDraft(null);
-    setHighlightSubmissionFields(false);
+    setLocalEditor(null);
     setMessage(combo.publishedId ? "Local revision saved." : "Local combo saved.");
   };
   const compatibilityLocal =
@@ -3419,17 +3482,30 @@ export function CombosPage({
     }
   };
   const submitCandidate = async (item: ComboItem) => {
-    if (openSubmissionEditorIfNeeded(item)) return;
-    const routeError = comboRouteFormatError(item.route);
-    if (routeError) {
-      setCandidateError(`Format the combo route before submitting: ${routeError}`);
+    const api = window.electronAPI?.comboCandidates;
+    if (!api || candidateAccessDenied) return;
+    setCandidateError("");
+    const recording = candidateUploadRecording(item.id);
+    const fieldError =
+      submissionRouteError(item.route) ??
+      submissionDamageError(item.damage) ??
+      (isComboScreenPosition(item.screenPosition) ? null : "Choose a screen position.");
+    if (fieldError || !recording) {
+      if (item.local) openLocalEdit(item.local, true, item.id);
+      else if (
+        item.published &&
+        (fieldError || savedRevisionFor(item.id) || item.published.revision)
+      ) {
+        openRevisionDraft(item, true, item.id);
+      } else if (fieldError) setCandidateError(fieldError);
+      else {
+        setRecordingPickerId(item.id);
+        void refreshRecordings();
+      }
       return;
     }
-    const api = window.electronAPI?.comboCandidates;
-    const link = workspace.recordingLinks[item.id];
-    const recording = recordingsById.get(link?.recordingId ?? "");
-    if (!api || !link || !recording || !isLocalMp4(recording)) {
-      setCandidateError("Link an available local MP4 before submitting this combo.");
+    if (candidateSubmitting) {
+      setCandidateError("A candidate submission is already in progress.");
       return;
     }
     if (
@@ -3440,8 +3516,6 @@ export function CombosPage({
       return;
     setCandidateSubmitting(true);
     setCandidateProgress(0);
-    setCandidateError("");
-    setCandidateAccessDenied(false);
     try {
       const submissionCombo = candidateComboFromItem(item);
       const previousSubmission = workspace.candidateSubmissions[item.id];
@@ -3474,12 +3548,8 @@ export function CombosPage({
     } catch (reason) {
       const error = reason instanceof Error ? reason.message : "Could not submit candidate.";
       const denied = error.includes("Combo upload permission required.");
-      setCandidateAccessDenied(denied);
-      setCandidateError(
-        denied
-          ? "You need combo upload access. Request it to send your signed-in email to the catalog owner."
-          : error,
-      );
+      if (denied) setCandidateAccessDenied(true);
+      else setCandidateError(error);
     } finally {
       setCandidateSubmitting(false);
       setCandidateProgress(null);
@@ -3489,10 +3559,9 @@ export function CombosPage({
     const api = window.electronAPI?.comboCandidates;
     if (!api) return;
     setCandidateRequestingAccess(true);
+    setCandidateError("");
     try {
       const result = await api.requestUploadAccess();
-      setCandidateAccessDenied(false);
-      setCandidateError("");
       setMessage(
         result.sent
           ? "Upload access request sent. Try submitting again after the owner grants access."
@@ -3504,6 +3573,7 @@ export function CombosPage({
       );
     } finally {
       setCandidateRequestingAccess(false);
+      void refreshCandidateUploadAccess();
     }
   };
   const visibleRawColumns = readOnly ? browserRawColumns : rawColumns;
@@ -3668,15 +3738,11 @@ export function CombosPage({
           {comboRecordingStatus.message}
         </Alert>
       )}
-      {candidateError && (
+      {candidateAccessDenied && (
         <Alert
-          severity="error"
-          onClose={() => {
-            setCandidateError("");
-            setCandidateAccessDenied(false);
-          }}
+          severity="info"
           action={
-            candidateAccessDenied ? (
+            <Stack direction="row" spacing={1}>
               <Button
                 color="inherit"
                 size="small"
@@ -3685,9 +3751,21 @@ export function CombosPage({
               >
                 {candidateRequestingAccess ? "Sending…" : "Request upload access"}
               </Button>
-            ) : undefined
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => void refreshCandidateUploadAccess()}
+              >
+                Check access again
+              </Button>
+            </Stack>
           }
         >
+          Your signed-in account needs combo upload access.
+        </Alert>
+      )}
+      {candidateError && (
+        <Alert severity="error" onClose={() => setCandidateError("")}>
           {candidateError}
         </Alert>
       )}
@@ -4398,7 +4476,7 @@ export function CombosPage({
               candidateSubmission={
                 scopeSelected ? workspace.candidateSubmissions[scopeSelected.id] : undefined
               }
-              candidateAvailable={candidateAvailable}
+              candidateAccessDenied={candidateAccessDenied}
               candidateSubmitting={candidateSubmitting}
               candidateProgress={candidateProgress}
               onSubmitCandidate={() => scopeSelected && void submitCandidate(scopeSelected)}
@@ -4794,7 +4872,7 @@ export function CombosPage({
               candidateSubmission={
                 selected ? workspace.candidateSubmissions[selected.id] : undefined
               }
-              candidateAvailable={candidateAvailable}
+              candidateAccessDenied={candidateAccessDenied}
               candidateSubmitting={candidateSubmitting}
               candidateProgress={candidateProgress}
               onSubmitCandidate={() => selected && void submitCandidate(selected)}
@@ -4947,11 +5025,18 @@ export function CombosPage({
       <LocalComboDialog
         draft={localDraft}
         personal={localDraft?.id ? entry(localDraft.id) : emptyPersonalEntry()}
-        highlightSubmissionFields={highlightSubmissionFields}
-        onClose={() => {
-          setLocalDraft(null);
-          setHighlightSubmissionFields(false);
-        }}
+        highlightSubmissionFields={localEditor?.highlightSubmissionFields ?? false}
+        onChooseSubmissionRecording={
+          submissionSourceId &&
+          !candidateUploadRecording(submissionSourceId) &&
+          !candidateUploadRecording(localDraft?.id ?? "")
+            ? () => {
+                setRecordingPickerId(submissionSourceId);
+                void refreshRecordings();
+              }
+            : undefined
+        }
+        onClose={() => setLocalEditor(null)}
         onSave={saveLocal}
       />
       <PublishDialog
@@ -5209,7 +5294,7 @@ function ComboDetail({
   onChooseRecording,
   onUnlinkRecording,
   candidateSubmission,
-  candidateAvailable,
+  candidateAccessDenied,
   candidateSubmitting,
   candidateProgress,
   onSubmitCandidate,
@@ -5254,7 +5339,7 @@ function ComboDetail({
   onChooseRecording: () => void;
   onUnlinkRecording: () => void;
   candidateSubmission?: { id: string; submittedAt: string };
-  candidateAvailable: boolean;
+  candidateAccessDenied: boolean;
   candidateSubmitting: boolean;
   candidateProgress: number | null;
   onSubmitCandidate: () => void;
@@ -5564,25 +5649,24 @@ function ComboDetail({
                       Delete saved combo
                     </Button>
                   )}
-                  {recording && recordingApiAvailable && window.electronAPI?.comboCandidates && (
-                    <Button
-                      size="small"
-                      variant="contained"
-                      color="secondary"
-                      data-guide-anchor="combo-submit-candidate"
-                      onClick={onSubmitCandidate}
-                      disabled={
-                        candidateSubmitting ||
-                        (!candidateAvailable && !lacksSubmissionDetails(item))
-                      }
-                    >
-                      {candidateSubmitting
-                        ? `Submitting${candidateProgress === null ? "…" : ` ${candidateProgress}%`}`
-                        : candidateSubmission
-                          ? "Submit another candidate"
-                          : "Submit as candidate"}
-                    </Button>
-                  )}
+                  {recordingApiAvailable &&
+                    window.electronAPI?.comboCandidates &&
+                    (item.local || item.published || recording) && (
+                      <Button
+                        size="small"
+                        variant="contained"
+                        color="secondary"
+                        data-guide-anchor="combo-submit-candidate"
+                        onClick={onSubmitCandidate}
+                        disabled={candidateAccessDenied}
+                      >
+                        {candidateSubmitting
+                          ? `Submitting${candidateProgress === null ? "…" : ` ${candidateProgress}%`}`
+                          : candidateSubmission
+                            ? "Submit another candidate"
+                            : "Submit as candidate"}
+                      </Button>
+                    )}
                   {item.local &&
                     (item.local.needsCatalogPublication ||
                       youtubeVideo?.videoId ||

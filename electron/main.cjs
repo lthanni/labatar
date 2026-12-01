@@ -72,7 +72,7 @@ const { publishCombo, unpublishCombo, isCatalogOwner } = require("./catalog-publ
 const { publishCatalogTech, unpublishCatalogPlayer } = require("./catalog-tech-publisher.cjs");
 const { getCatalogBackend, setCatalogBackend } = require("./catalog-backend.cjs");
 const {
-  candidateServiceStatus,
+  candidateUploadAccess,
   requestComboUploadAccess,
   submitComboCandidate,
   listComboCandidates,
@@ -9171,6 +9171,8 @@ ipcMain.handle("catalog:guide-publication", async (event, id, interactive = fals
 ipcMain.handle("catalog:unpublish-player", (event, request) =>
   unpublishCatalogPlayer(request, BrowserWindow.fromWebContents(event.sender)),
 );
+ipcMain.handle("combo-candidates:upload-access", () => candidateUploadAccess());
+ipcMain.handle("combo-candidates:request-upload-access", () => requestComboUploadAccess());
 ipcMain.handle("combo-candidates:submit", async (event, request) => {
   if (candidateUploadActive) throw new Error("A candidate upload is already in progress.");
   candidateUploadActive = true;

@@ -469,7 +469,7 @@ declare global {
         set: (mode: "local" | "hosted") => Promise<{ mode: "local" | "hosted"; origin: string }>;
       };
       comboCandidates: {
-        status: () => Promise<{ available: boolean }>;
+        uploadAccess: () => Promise<boolean | null>;
         requestUploadAccess: () => Promise<{ sent: boolean; alreadyRequested: boolean }>;
         submit: (request: {
           recordingId: string;
@@ -1565,12 +1565,12 @@ function App() {
       section: "Submit a candidate",
       title: "Upload for review",
       instruction:
-        "Click Submit as candidate, then confirm the MP4 and combo details you are sending. Combo upload access is required; the app offers Request upload access if your account needs it.",
+        "Click Submit as candidate. Fix any highlighted issues in the editor, then confirm the MP4 and combo details you are sending. If your account needs permission, use Request upload access.",
       why: "Submission sends the real MP4 and catalog-facing fields to a review queue. It does not publish the combo to the public catalog.",
       anchor: "combo-submit-candidate",
       fallbackAnchor: "combo-edit-data",
       fallbackInstruction:
-        "Select a combo with a saved local MP4 to reveal Submit as candidate. Finish its route and details first.",
+        "Select a local or catalog combo. You’ll need an available local MP4 to submit it.",
       destination: "combos",
     },
     {

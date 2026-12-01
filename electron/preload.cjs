@@ -236,7 +236,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     set: (mode) => ipcRenderer.invoke("catalog-backend:set", mode),
   },
   comboCandidates: {
-    status: () => ipcRenderer.invoke("combo-candidates:status"),
+    uploadAccess: () => ipcRenderer.invoke("combo-candidates:upload-access"),
     requestUploadAccess: () => ipcRenderer.invoke("combo-candidates:request-upload-access"),
     submit: (request) => ipcRenderer.invoke("combo-candidates:submit", request),
     onUploadProgress: (listener) => {
