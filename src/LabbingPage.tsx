@@ -338,7 +338,12 @@ export function LabbingPage({
         variant="outlined"
         sx={{
           p: { xs: 2, sm: 3 },
-          ...(dockGuide && { flex: "1 1 auto", minHeight: 0, overflowY: "auto", scrollPadding: 1 }),
+          ...(dockGuide && {
+            flex: "1 1 auto",
+            minHeight: 200,
+            overflowY: "auto",
+            scrollPadding: 1,
+          }),
         }}
       >
         <Stack spacing={2.5}>

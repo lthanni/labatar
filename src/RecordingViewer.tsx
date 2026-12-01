@@ -3289,11 +3289,9 @@ export function RecordingViewer({
         spacing={panelOnly ? 0 : 2}
         sx={{
           flex: 1,
-          minHeight: { xs: 0, lg: 400 },
+          minHeight: { xs: "auto", lg: 400 },
           minWidth: 0,
           alignItems: "stretch",
-          overflowX: embeddedCombo ? "visible" : "hidden",
-          overflowY: embeddedCombo ? "visible" : { xs: "auto", lg: "hidden" },
         }}
       >
         <Paper
@@ -3303,8 +3301,7 @@ export function RecordingViewer({
             flexShrink: 0,
             display: panelOnly ? "none" : "flex",
             flexDirection: "column",
-            height: { xs: "min(50vh, 440px)", lg: "auto" },
-            minHeight: { xs: 260, lg: 0 },
+            overflowY: { lg: "auto" },
           }}
         >
           <Stack
@@ -3340,7 +3337,7 @@ export function RecordingViewer({
               onChange={(_, value: typeof recordingListTab) => setRecordingListTab(value)}
               variant="fullWidth"
               aria-label="Recording groups"
-              sx={{ borderBottom: 1, borderColor: "divider" }}
+              sx={{ borderBottom: 1, borderColor: "divider", flexShrink: 0 }}
             >
               <Tab label="Matches" value="matches" />
               <Tab label="F10 clips" value="f10" />
@@ -3519,7 +3516,16 @@ export function RecordingViewer({
                 : "No recordings match the selected filters or search."}
             </Typography>
           ) : (
-            <List dense disablePadding sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+            <List
+              dense
+              disablePadding
+              sx={{
+                flex: { xs: "0 0 auto", lg: 1 },
+                minHeight: 160,
+                maxHeight: { xs: "clamp(160px, 50dvh, 440px)", lg: "none" },
+                overflowY: "auto",
+              }}
+            >
               {pagedRecordings.map(({ recording, depth }) => (
                 <Box
                   component="li"
