@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 const require = createRequire(import.meta.url);
 const { MatchLogWatcher } = require("../../electron/match-watcher.cjs");
+const { decodeReplayFields, resolveLoggedReplayPath } = require("../../electron/replay-text.cjs");
 const {
   takePendingReplayMatch,
   replayMatchesGame,
@@ -13,6 +14,38 @@ const {
 } = require("../../electron/automatic-replay-association.cjs");
 
 describe("automatic replay association", () => {
+  it("resolves a UTF-8 log path to the filename written with the Windows code page", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "labatar-replay-path-"));
+    const fileBytes = Buffer.from("2026-12-01 08-52-39 $𝑻𝒊𝑳𝑳.dlr");
+    const loggedPath = path.join(directory, fileBytes.toString("latin1"));
+    const windowsPath = path.join(directory, new TextDecoder("windows-1252").decode(fileBytes));
+    const unicodePath = path.join(directory, fileBytes.toString("utf8"));
+    try {
+      await fs.writeFile(windowsPath, "");
+      expect(await resolveLoggedReplayPath(loggedPath)).toBe(windowsPath);
+      await fs.writeFile(unicodePath, "");
+      await expect(resolveLoggedReplayPath(loggedPath)).rejects.toThrow("multiple files");
+      await fs.writeFile(loggedPath, "");
+      expect(await resolveLoggedReplayPath(loggedPath)).toBe(loggedPath);
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves complete UTF-8 player names and the ASCII replay fields", () => {
+    const replay = Buffer.from(
+      "\0\nReplayInfo_P1Name = {%sp:PlatformIcon:%c:Steam}\\_@@$𝑻𝒊𝑳𝑳\n" +
+        "ReplayInfo_P2Name = 蘇卡\nP1 = Ozai\nP2 = Aang\nTM_WinsT1 = 2\n",
+    );
+    expect(decodeReplayFields(replay)).toEqual({
+      ReplayInfo_P1Name: "{%sp:PlatformIcon:%c:Steam}\\_@@$𝑻𝒊𝑳𝑳",
+      ReplayInfo_P2Name: "蘇卡",
+      P1: "Ozai",
+      P2: "Aang",
+      TM_WinsT1: "2",
+    });
+  });
+
   it("publishes watcher state only when its contents change", () => {
     const states: string[] = [];
     const watcher = new MatchLogWatcher({

@@ -91,6 +91,11 @@ const {
   replayRoundScore,
 } = require("./automatic-replay-association.cjs");
 const {
+  decodeReplayFields,
+  loggedReplayPathSpellings,
+  resolveLoggedReplayPath,
+} = require("./replay-text.cjs");
+const {
   canRecordLobbylessMatch,
   recordingMatchesAutomaticGame,
 } = require("./lobbyless-recording.cjs");
@@ -2365,6 +2370,7 @@ async function handleAutomaticReplaySaved(replayPath, matchId) {
       );
       let replay;
       try {
+        replayPath = await resolveLoggedReplayPath(replayPath);
         replay = await parseReplayFile(replayPath, path.dirname(replayPath));
       } catch (error) {
         logRecordingDiagnostic("automatic-replay-parse-failed", {
@@ -4674,13 +4680,16 @@ async function readReplayRatingsFromLog(logFile) {
 
     const replayMatch = line.match(/Successfully wrote replay file:\s*(.*?\.dlr)/i);
     if (replayMatch) {
-      ratingsByReplayName.set(path.win32.basename(replayMatch[1]).toLowerCase(), {
+      const details = {
         ratings: pendingRatings,
         player1SteamId:
           pendingSteamIds.player1 && pendingSteamIds.player2 ? pendingSteamIds.player1 : "",
         player2SteamId:
           pendingSteamIds.player1 && pendingSteamIds.player2 ? pendingSteamIds.player2 : "",
-      });
+      };
+      for (const fileName of loggedReplayPathSpellings(path.win32.basename(replayMatch[1]))) {
+        ratingsByReplayName.set(fileName.toLowerCase(), details);
+      }
       pendingRatings = null;
       pendingSteamIds.player1 = "";
       pendingSteamIds.player2 = "";
@@ -4746,13 +4755,8 @@ async function parseReplayFile(
   ratingsByReplayName = new Map(),
 ) {
   const contentBuffer = await fs.promises.readFile(filePath);
-  const content = contentBuffer.toString("latin1");
   const contentHash = createHash("sha256").update(contentBuffer).digest("hex");
-  const fields = {};
-  for (const match of content.match(/[ -~]{3,}/g) ?? []) {
-    const separator = match.indexOf(" = ");
-    if (separator > 0) fields[match.slice(0, separator)] = match.slice(separator + 3);
-  }
+  const fields = decodeReplayFields(contentBuffer);
 
   const fileName = path.basename(filePath);
   const replayId = path.relative(rootFolder, filePath).split(path.sep).join("/");
@@ -7204,7 +7208,7 @@ async function findReplayFiles(folder) {
   return replayFiles.sort((left, right) => left.localeCompare(right));
 }
 
-const REPLAY_SCAN_CACHE_VERSION = 3;
+const REPLAY_SCAN_CACHE_VERSION = 4;
 const replayScanSupportMapHash = createHash("sha256")
   .update(JSON.stringify(supportMap))
   .digest("hex");
