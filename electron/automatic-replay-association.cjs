@@ -1,3 +1,5 @@
+const path = require("node:path");
+
 const pendingReplayTimeoutMs = 120_000;
 
 function takePendingReplayMatch(pendingRecordings, matchId) {
@@ -32,9 +34,24 @@ function replayRoundScore(fields) {
   return `${first ?? 0} - ${second ?? 0}`;
 }
 
+function linkRecordingReplay(manifest, matchId, replayPath, replay, { updateSummary = true } = {}) {
+  const replayLink = { replayPath, replayFileName: path.basename(replayPath), replay };
+  const games = Array.isArray(manifest.games) ? manifest.games : [];
+  const game = matchId ? games.find((candidate) => candidate.matchId === matchId) : null;
+  if (game) Object.assign(game, replayLink);
+  const replays = Array.isArray(manifest.replays) ? manifest.replays : [];
+  manifest.games = games;
+  manifest.replays = [
+    ...replays.filter((candidate) => candidate.matchId !== matchId),
+    { matchId, ...replayLink },
+  ];
+  if (updateSummary) Object.assign(manifest, replayLink);
+}
+
 module.exports = {
   pendingReplayTimeoutMs,
   takePendingReplayMatch,
   replayMatchesGame,
   replayRoundScore,
+  linkRecordingReplay,
 };

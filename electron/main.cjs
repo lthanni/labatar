@@ -95,6 +95,7 @@ const {
   loggedReplayPathSpellings,
   resolveLoggedReplayPath,
 } = require("./replay-text.cjs");
+const { repairRecordingReplayLinks } = require("./recording-replay-repair.cjs");
 const {
   canRecordLobbylessMatch,
   recordingMatchesAutomaticGame,
@@ -7609,6 +7610,59 @@ async function hydrateFirstPortraitReplay(manifest) {
   }
 }
 
+const recordingReplayRepairs = new Map();
+
+function repairRecordedReplaysOnce(folder, videoPaths) {
+  if (!videoPaths.length || replayStagingBusy) return;
+  const key = path.resolve(folder).toLowerCase();
+  if (!recordingReplayRepairs.has(key)) {
+    const folderHash = createHash("sha256").update(key).digest("hex").slice(0, 20);
+    const markerPath = path.join(
+      app.getPath("userData"),
+      `recording-replay-repair-v1-${folderHash}`,
+    );
+    recordingReplayRepairs.set(
+      key,
+      repairRecordingReplayLinks({
+        markerPath,
+        diagnosticPath: recordingDiagnosticLogFile(),
+        videoPaths,
+        manifestPathForVideo: recordingManifestPathForVideo,
+        parseReplayFile,
+        readReplayRatingsFromLog,
+        alternateSavedPath: replayStagingStore().alternateSavedPath,
+        formatCharacter,
+        isBusy: (videoPath) =>
+          replayStagingBusy ||
+          setCombinationBusy ||
+          clipTrimJobs.has(videoPath) ||
+          gameChapterJobs.has(videoPath) ||
+          manualChapterClipJobs.has(videoPath) ||
+          activeObsRecording?.outputPath === videoPath ||
+          (obsState.recording.active && obsState.recording.outputPath === videoPath) ||
+          pendingAutoRecordings.some(({ recording }) => recording.outputPath === videoPath) ||
+          [...replayAttachmentsInProgress.keys()].some(
+            (recording) => recording.outputPath === videoPath,
+          ),
+      }).then(
+        (result) => {
+          if (result?.deferred) recordingReplayRepairs.delete(key);
+          if (result)
+            logRecordingDiagnostic("recording-replay-repair-finished", { folder, ...result });
+        },
+        (error) => {
+          recordingReplayRepairs.delete(key);
+          logRecordingDiagnostic("recording-replay-repair-failed", {
+            folder,
+            error: obsErrorMessage(error),
+          });
+        },
+      ),
+    );
+  }
+  return recordingReplayRepairs.get(key);
+}
+
 ipcMain.handle("recordings:list", async (_, request) => {
   const analysisScope =
     request?.analysisScope === "all" || request?.analysisScope === "move-takes"
@@ -7622,6 +7676,7 @@ ipcMain.handle("recordings:list", async (_, request) => {
     ...(await findRecordingFiles(folder)),
     ...(await findYouTubeRecordingPaths(folder)),
   ];
+  await repairRecordedReplaysOnce(folder, files);
   const recordings = [];
   for (const filePath of files) {
     const videoStat = await fs.promises.stat(filePath).catch((error) => {

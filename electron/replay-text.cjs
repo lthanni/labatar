@@ -26,7 +26,7 @@ function loggedReplayPathSpellings(latin1Path) {
   ];
 }
 
-async function resolveLoggedReplayPath(latin1Path) {
+async function resolveLoggedReplayPath(latin1Path, alternateSavedPath) {
   const [exact, ...alternatives] = loggedReplayPathSpellings(latin1Path);
   if (!alternatives.length) return exact;
 
@@ -39,8 +39,13 @@ async function resolveLoggedReplayPath(latin1Path) {
       throw error;
     }
   };
-  if (await isFile(exact)) return exact;
-  const matches = (await Promise.all(alternatives.map(isFile)))
+  const exists = async (candidate) => {
+    if (await isFile(candidate)) return true;
+    const alternate = alternateSavedPath?.(candidate);
+    return alternate ? isFile(alternate) : false;
+  };
+  if (await exists(exact)) return exact;
+  const matches = (await Promise.all(alternatives.map(exists)))
     .map((exists, index) => (exists ? alternatives[index] : null))
     .filter(Boolean);
   if (matches.length > 1) {
