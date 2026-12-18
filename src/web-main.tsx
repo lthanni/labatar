@@ -42,6 +42,7 @@ import { OPPONENT_CHARACTER_ROSTER, type AnalysisSummary } from "./AnalyticsSect
 import { ObsRecordingProvider } from "./ObsRecordingContext";
 import { PageRail, type PageRailItem } from "./PageRail";
 import { extractWebArtwork, type WebArtworkLibrary, type WebArtworkProgress } from "./web/artwork";
+import { readWebRoute, webRouteHref, type WebRoute } from "./web/navigation";
 import {
   combineReplaySubfolder,
   rescanReplayFolder,
@@ -73,6 +74,7 @@ const EMPTY_SUMMARY: AnalysisSummary = {
 const showMmrInUnrankedGamesStorageKey = "labatar-show-mmr-in-unranked-games-v1";
 const EMPTY_GAMES: ReplayRow[] = [];
 const DAY_MS = 24 * 60 * 60 * 1000;
+const webBase = import.meta.env.BASE_URL;
 
 function localDateKey(timestamp: string | null) {
   if (!timestamp) return null;
@@ -159,7 +161,7 @@ function SkippedFilesAlert({ result }: { result: ReplayScanResult | null }) {
 }
 
 function WebApp() {
-  const [view, setView] = useState<"history" | "combos">("history");
+  const [route, setRoute] = useState(() => readWebRoute(window.location, webBase));
   const [folder, setFolder] = useState<ReplayFolderSelection | null>(null);
   const [result, setResult] = useState<ReplayScanResult | null>(null);
   const [artwork, setArtwork] = useState<WebArtworkLibrary | null>(null);
@@ -183,6 +185,24 @@ function WebApp() {
   const controller = useRef<AbortController | null>(null);
   const runNumber = useRef(0);
   const artworkRef = useRef<WebArtworkLibrary | null>(null);
+
+  useEffect(() => {
+    const syncRoute = () => setRoute(readWebRoute(window.location, webBase));
+    window.addEventListener("popstate", syncRoute);
+    return () => window.removeEventListener("popstate", syncRoute);
+  }, []);
+
+  const navigate = useCallback((next: WebRoute) => {
+    const href = webRouteHref(next, webBase);
+    const { pathname, search } = window.location;
+    if (href === pathname + search) return;
+    window.history.pushState(null, "", href);
+    setRoute(readWebRoute(window.location, webBase));
+  }, []);
+
+  const changePage = (page: WebRoute["page"]) => {
+    if (page !== route.page) navigate({ page });
+  };
 
   useEffect(
     () => () => {
@@ -395,12 +415,12 @@ function WebApp() {
   const hasRatingLogs = result?.files.some(({ relativePath }) =>
     /(^|\/)logs\/.*\.txt$/i.test(relativePath),
   );
-  const pageItems: PageRailItem<"history" | "combos">[] = [
+  const pageItems: PageRailItem<WebRoute["page"]>[] = [
     { value: "history", label: "Match history", icon: <FormatListBulletedIcon /> },
-    { value: "combos", label: "Characters", icon: <PeopleAltOutlinedIcon /> },
+    { value: "characters", label: "Characters", icon: <PeopleAltOutlinedIcon /> },
   ];
 
-  if (view === "combos") {
+  if (route.page === "characters") {
     return (
       <Box
         sx={{
@@ -409,7 +429,7 @@ function WebApp() {
           bgcolor: "background.default",
         }}
       >
-        <PageRail items={pageItems} value={view} onChange={setView} />
+        <PageRail items={pageItems} value={route.page} onChange={changePage} />
         <Box
           sx={{
             flex: 1,
@@ -454,7 +474,16 @@ function WebApp() {
           <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
             <ObsRecordingProvider>
               <Suspense fallback={<LinearProgress aria-label="Loading combos" />}>
-                <BrowserCharactersPage active readOnly webArtwork={artwork} />
+                <BrowserCharactersPage
+                  active
+                  readOnly
+                  webArtwork={artwork}
+                  navigation={{
+                    ...route,
+                    onChange: (pairing, section) =>
+                      navigate({ page: "characters", ...pairing, section }),
+                  }}
+                />
               </Suspense>
             </ObsRecordingProvider>
           </Box>
@@ -474,7 +503,7 @@ function WebApp() {
         bgcolor: "background.default",
       }}
     >
-      <PageRail items={pageItems} value={view} onChange={setView} />
+      <PageRail items={pageItems} value={route.page} onChange={changePage} />
       <Box
         sx={{
           flex: 1,

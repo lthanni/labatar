@@ -138,16 +138,26 @@ export function CharactersPage({
   readOnly = false,
   webArtwork,
   guideComboStep = null,
+  navigation,
 }: {
   active: boolean;
   readOnly?: boolean;
   webArtwork?: WebArtworkLibrary | null;
   guideComboStep?: number | null;
+  navigation?: {
+    characterId?: string;
+    supportId?: string;
+    section?: string | null;
+    onChange: (pairing: Selection, section: Section) => void;
+  };
 }) {
   const [savedSection, setSavedSection] = useState(storedSection);
   const [showGuidedCombos, setShowGuidedCombos] = useState(guideComboStep !== null);
   useEffect(() => setShowGuidedCombos(guideComboStep !== null), [guideComboStep]);
-  const section = showGuidedCombos && guideComboStep !== null ? "combos" : savedSection;
+  const requestedSection = navigation
+    ? (sections.find(([value]) => value === navigation.section)?.[0] ?? "combos")
+    : savedSection;
+  const section = showGuidedCombos && guideComboStep !== null ? "combos" : requestedSection;
   const [entrySelections, setEntrySelections] = useState(storedEntrySelections);
   const [readingEntry, setReadingEntry] = useState(false);
   const hasEntryReader = section !== "combos" && section !== "players";
@@ -166,20 +176,6 @@ export function CharactersPage({
     },
     [],
   );
-  const selectSection = useCallback((next: Section) => {
-    setShowGuidedCombos(false);
-    setSavedSection(next);
-    try {
-      localStorage.setItem(sectionKey, next);
-    } catch {
-      // Keep the active tab for this session when storage is unavailable.
-    }
-  }, []);
-  useEffect(() => {
-    const openCombo = () => selectSection("combos");
-    window.addEventListener(characterTechOpenComboEvent, openCombo);
-    return () => window.removeEventListener(characterTechOpenComboEvent, openCombo);
-  }, [selectSection]);
   const [selection, setSelection] = useState(storedSelection);
   const [sourceData, setSourceData] = useState<{
     localCombos: LocalCombo[];
@@ -201,9 +197,11 @@ export function CharactersPage({
       ].sort(),
     [sourceData.localCombos],
   );
-  const characterId = characters.includes(selection.characterId)
-    ? selection.characterId
-    : (characters[0] ?? "");
+  const requestedCharacter = navigation ? navigation.characterId : selection.characterId;
+  const characterId =
+    requestedCharacter && characters.includes(requestedCharacter)
+      ? requestedCharacter
+      : (characters[0] ?? "");
   const supports = useMemo(
     () =>
       [
@@ -218,9 +216,32 @@ export function CharactersPage({
       ].sort(),
     [characterId, sourceData.localCombos],
   );
-  const supportId = supports.includes(selection.supportId)
-    ? selection.supportId
-    : (supports[0] ?? "");
+  const requestedSupport = navigation ? navigation.supportId : selection.supportId;
+  const supportId =
+    requestedSupport && supports.includes(requestedSupport)
+      ? requestedSupport
+      : (supports[0] ?? "");
+  const selectSection = useCallback(
+    (next: Section, pairing = { characterId, supportId }) => {
+      setShowGuidedCombos(false);
+      if (navigation) {
+        navigation.onChange(pairing, next);
+        return;
+      }
+      setSavedSection(next);
+      try {
+        localStorage.setItem(sectionKey, next);
+      } catch {
+        // Keep the active tab for this session when storage is unavailable.
+      }
+    },
+    [characterId, supportId, navigation],
+  );
+  useEffect(() => {
+    const openCombo = () => selectSection("combos");
+    window.addEventListener(characterTechOpenComboEvent, openCombo);
+    return () => window.removeEventListener(characterTechOpenComboEvent, openCombo);
+  }, [selectSection]);
   const entrySelection = hasEntryReader ? entrySelections[section] : null;
   const selectedEntryId =
     entrySelection?.characterId === characterId && entrySelection.supportId === supportId
@@ -293,13 +314,18 @@ export function CharactersPage({
       null,
   });
 
-  function choose(next: Selection) {
+  function rememberSelection(next: Selection) {
     setSelection(next);
     try {
       localStorage.setItem(selectionKey, JSON.stringify(next));
     } catch {
       // Keep selection in memory for this session.
     }
+  }
+
+  function choose(next: Selection) {
+    rememberSelection(next);
+    navigation?.onChange(next, section);
   }
 
   return (
@@ -487,9 +513,9 @@ export function CharactersPage({
           onReadingChange={setReadingEntry}
           onOpenTech={(kind, id, linkedSupportId) => {
             const pairing = { characterId, supportId: linkedSupportId ?? supportId };
-            if (linkedSupportId && linkedSupportId !== supportId) choose(pairing);
+            if (linkedSupportId && linkedSupportId !== supportId) rememberSelection(pairing);
             saveEntrySelection(kind, pairing, id);
-            selectSection(kind);
+            selectSection(kind, pairing);
           }}
         />
       )}

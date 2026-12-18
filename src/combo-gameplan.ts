@@ -9,6 +9,8 @@ import {
   type ComboCharacterCompatibility,
 } from "./combo-character-compatibility";
 
+export { slugComboText } from "./combo-slug";
+
 export const comboWorkspaceKey = "labatar-combo-workspace-v1";
 const candidateIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -389,13 +391,6 @@ export function readComboWorkspace(): ComboWorkspaceData {
 
 export function writeComboWorkspace(data: ComboWorkspaceData): void {
   localStorage.setItem(comboWorkspaceKey, JSON.stringify({ version: 1, ...data }));
-}
-
-export function slugComboText(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 }
 
 export function localRevisionDraft(item: ComboItem, id: string): LocalCombo | null {
