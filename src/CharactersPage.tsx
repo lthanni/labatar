@@ -135,12 +135,14 @@ function PortraitArtwork({
 
 export function CharactersPage({
   active,
+  artworkRevision = 0,
   readOnly = false,
   webArtwork,
   guideComboStep = null,
   navigation,
 }: {
   active: boolean;
+  artworkRevision?: number;
   readOnly?: boolean;
   webArtwork?: WebArtworkLibrary | null;
   guideComboStep?: number | null;
@@ -291,7 +293,7 @@ export function CharactersPage({
     return () => {
       cancelled = true;
     };
-  }, [active, characterId, characters, supports, webArtwork]);
+  }, [active, artworkRevision, characterId, characters, supports, webArtwork]);
   const characterPortraits = webArtwork
     ? Object.fromEntries(
         characters.map((id) => [id, webArtwork.portraitArtwork(displayName(id), "").portraitUrl]),

@@ -254,7 +254,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
   artwork: {
     getStatus: () => ipcRenderer.invoke("artwork:get-status"),
-    extract: () => ipcRenderer.invoke("artwork:extract"),
+    extract: (request) => ipcRenderer.invoke("artwork:extract", request),
     browseMatches: (request) => ipcRenderer.invoke("artwork:browse-matches", request),
     cancel: (request) => ipcRenderer.invoke("artwork:cancel", request),
     onProgress: (listener) => {

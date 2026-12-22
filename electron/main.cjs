@@ -160,6 +160,7 @@ const {
 const detectorKeys = require("./detector-config-keys.json");
 const { configureDevelopmentUserData } = require("./dev-user-data.cjs");
 const {
+  portraitAssetFromFilename,
   publishPortraits,
   readPortraitCatalog,
   portraitPlayerNameHints,
@@ -8044,17 +8045,27 @@ const uiArtworkPakEntries = new Map([
     ];
   }),
 ]);
-const uiArtworkNames = [
-  "flow",
-  "pips",
-  "chi_frame",
-  "chi_frame_bg",
-  ...Array.from({ length: 6 }, (_, index) => `chakradot_${index + 2}`),
+const uiArtworkLabels = [
+  ["flow", "Flow icon"],
+  ["pips", "Pips icon"],
+  ["chi_frame", "Chi meter frame"],
+  ["chi_frame_bg", "Chi meter background"],
+  ...Array.from({ length: 6 }, (_, index) => [`chakradot_${index + 2}`, `Chakra dot ${index + 2}`]),
 ];
 const uiArtworkLibraryPath = (name) => path.join(portraitLibraryRoot(), "ui", `${name}.png`);
 const artworkJobs = new Map();
-let artworkExtractionPromise = null;
+let artworkExtraction = null;
 let portraitLibraryInitialization = null;
+
+async function missingUiArtwork() {
+  const missing = new Map();
+  for (const [name, label] of uiArtworkLabels) {
+    if (!(await fs.promises.stat(uiArtworkLibraryPath(name)).catch(() => null))?.isFile()) {
+      missing.set(name, label);
+    }
+  }
+  return missing;
+}
 
 function ensurePortraitLibrary() {
   if (!isDev) return Promise.resolve();
@@ -8084,8 +8095,7 @@ function ensurePortraitLibrary() {
   return portraitLibraryInitialization;
 }
 
-async function artworkSourceDirectory() {
-  const gameFolder = getReplayFolder();
+async function artworkSourceDirectory(gameFolder = getReplayFolder()) {
   if (!gameFolder)
     throw new Error("Choose your game folder in Match history before importing artwork.");
   const resolved = await fs.promises
@@ -8139,10 +8149,11 @@ async function readDevArtworkPakBytes(handle, length, position, signal) {
 async function extractDevArtworkPak(
   pakFile,
   filters,
-  decodedDirectory,
+  getDecodedDirectory,
   signal,
   report,
   decodedSoFar,
+  shouldDecode,
 ) {
   const handle = await fs.promises.open(pakFile, "r");
   try {
@@ -8157,6 +8168,7 @@ async function extractDevArtworkPak(
       const portraitPath = portraitPakRelativePath(entry.name, filters);
       const uiArtworkName = uiArtworkPakEntries.get(entry.name.toLowerCase());
       if (!portraitPath && !uiArtworkName) continue;
+      if (!shouldDecode(portraitPath, uiArtworkName)) continue;
       if (entry.size > 16 * 1024 * 1024)
         throw new Error(`Artwork asset is too large: ${entry.name}`);
       report(
@@ -8166,6 +8178,7 @@ async function extractDevArtworkPak(
       const raw = await readDevArtworkPakBytes(handle, entry.size, entry.offset, signal);
       const image = uiArtworkName ? decodeMungedImage(raw) : decodePortraitMunged(raw);
       const imageBytes = encodePngRgba(image.width, image.height, image.pixels, deflateSync);
+      const decodedDirectory = await getDecodedDirectory();
       const decodedPath = uiArtworkName
         ? path.join(decodedDirectory, "ui", `${uiArtworkName}.png`)
         : path.join(decodedDirectory, ...portraitPath.replace(/\.munged$/i, ".png").split("/"));
@@ -8272,36 +8285,48 @@ function sendArtworkProgress(event, progress) {
 ipcMain.handle("artwork:get-status", async () => {
   await ensurePortraitLibrary();
   const catalog = await readPortraitCatalog(portraitLibraryRoot());
-  const missing = missingPortraitArtwork(catalog);
-  for (const [name, label] of [
-    ["flow", "Flow icon"],
-    ["pips", "Pips icon"],
-    ["chi_frame", "Chi meter frame"],
-    ["chi_frame_bg", "Chi meter background"],
-    ...Array.from({ length: 6 }, (_, index) => [
-      `chakradot_${index + 2}`,
-      `Chakra dot ${index + 2}`,
-    ]),
-  ]) {
-    if (!(await fs.promises.stat(uiArtworkLibraryPath(name)).catch(() => null))?.isFile()) {
-      missing.push(label);
-    }
-  }
+  const uiArtwork = await missingUiArtwork();
+  const missing = [...missingPortraitArtwork(catalog), ...uiArtwork.values()];
   return {
     ready: missing.length === 0,
     missing,
   };
 });
-async function extractArtwork(event) {
+async function extractArtwork(event, gameFolder, missingOnly) {
   const runId = `run-${Date.now()}-${randomUUID().slice(0, 8)}`;
   const controller = new AbortController();
   artworkJobs.set(runId, controller);
-  const report = (stage, message, current = null, total = null) =>
+  let showProgress = !missingOnly;
+  const report = (stage, message, current = null, total = null) => {
+    if (stage === "decoding") showProgress = true;
+    if (!showProgress) return;
     sendArtworkProgress(event, { runId, stage, message, current, total });
+  };
   report("preparing", "Checking the game PAK files...");
   let runDirectory = null;
+  const getDecodedDirectory = async () => {
+    runDirectory ??= await fs.promises.mkdtemp(path.join(app.getPath("temp"), "labatar-artwork-"));
+    return path.join(runDirectory, "decoded");
+  };
   try {
-    const sourceDirectory = await artworkSourceDirectory();
+    const sourceDirectory = await artworkSourceDirectory(gameFolder);
+    await ensurePortraitLibrary();
+    const existingPortraits = missingOnly ? await readPortraitCatalog(portraitLibraryRoot()) : null;
+    const missingIcons = missingOnly ? await missingUiArtwork() : null;
+    const shouldDecode = (portraitPath, uiArtworkName) => {
+      if (!missingOnly) return true;
+      if (uiArtworkName) return missingIcons.has(uiArtworkName);
+      const asset = portraitAssetFromFilename(
+        path.basename(portraitPath).replace(/\.munged$/i, ".png"),
+      );
+      return (
+        asset &&
+        !(
+          Object.hasOwn(existingPortraits, asset.characterId) &&
+          existingPortraits[asset.characterId].has(`${asset.assetName}.png`)
+        )
+      );
+    };
     const assetFilters = ["~hud~art~portraitart", "~hud~art~support"];
     const pakFiles = await findDevArtworkPakFiles(
       sourceDirectory,
@@ -8310,8 +8335,6 @@ async function extractArtwork(event) {
     );
     if (pakFiles.length === 0) throw new Error("No .pak files found in the source folder.");
     report("preparing", `Found ${pakFiles.length} PAK file${pakFiles.length === 1 ? "" : "s"}.`);
-    runDirectory = await fs.promises.mkdtemp(path.join(app.getPath("temp"), "labatar-artwork-"));
-    const decodedDirectory = path.join(runDirectory, "decoded");
     let decodedCount = 0;
     for (const [index, pakFile] of pakFiles.entries()) {
       report(
@@ -8323,10 +8346,11 @@ async function extractArtwork(event) {
       const count = await extractDevArtworkPak(
         pakFile,
         assetFilters,
-        decodedDirectory,
+        getDecodedDirectory,
         controller.signal,
         report,
         decodedCount,
+        shouldDecode,
       );
       decodedCount += count;
       report(
@@ -8336,16 +8360,27 @@ async function extractArtwork(event) {
         pakFiles.length,
       );
     }
-    if (decodedCount === 0) throw new Error("No character portraits were found.");
+    if (decodedCount === 0) {
+      if (missingOnly) {
+        return {
+          savedPortraits: 0,
+          savedUiArtwork: 0,
+          flowIconImported: false,
+          pipsIconImported: false,
+        };
+      }
+      throw new Error("No character portraits were found.");
+    }
+    const decodedDirectory = await getDecodedDirectory();
     report("saving", "Saving portraits to the local library...");
     const savedPortraits = await publishPortraits(
       decodedDirectory,
       portraitLibraryRoot(),
       controller.signal,
     );
-    if (savedPortraits === 0) throw new Error("No character portraits were found.");
+    if (savedPortraits === 0 && !missingOnly) throw new Error("No character portraits were found.");
     const importedUiArtwork = [];
-    for (const name of uiArtworkNames) {
+    for (const [name] of uiArtworkLabels) {
       const decodedIcon = path.join(decodedDirectory, "ui", `${name}.png`);
       if (!(await fs.promises.stat(decodedIcon).catch(() => null))?.isFile()) continue;
       const target = uiArtworkLibraryPath(name);
@@ -8360,9 +8395,15 @@ async function extractArtwork(event) {
         await fs.promises.rm(temporaryPath, { force: true }).catch(() => undefined);
       }
     }
-    report("complete", `Imported ${savedPortraits} portraits.`, 1, 1);
+    report(
+      "complete",
+      missingOnly ? "Imported missing game artwork." : `Imported ${savedPortraits} portraits.`,
+      1,
+      1,
+    );
     return {
       savedPortraits,
+      savedUiArtwork: importedUiArtwork.length,
       flowIconImported: importedUiArtwork.includes("flow"),
       pipsIconImported: importedUiArtwork.includes("pips"),
     };
@@ -8385,12 +8426,23 @@ async function extractArtwork(event) {
     }
   }
 }
-ipcMain.handle("artwork:extract", (event) => {
-  if (artworkExtractionPromise) return artworkExtractionPromise;
-  artworkExtractionPromise = extractArtwork(event).finally(() => {
-    artworkExtractionPromise = null;
+ipcMain.handle("artwork:extract", async (event, request) => {
+  const gameFolder = getReplayFolder();
+  const missingOnly = request?.missingOnly === true;
+  while (artworkExtraction) {
+    if (
+      artworkExtraction.gameFolder === gameFolder &&
+      (missingOnly || !artworkExtraction.missingOnly)
+    ) {
+      return artworkExtraction.promise;
+    }
+    await artworkExtraction.promise.catch(() => undefined);
+  }
+  const promise = extractArtwork(event, gameFolder, missingOnly).finally(() => {
+    artworkExtraction = null;
   });
-  return artworkExtractionPromise;
+  artworkExtraction = { gameFolder, missingOnly, promise };
+  return promise;
 });
 ipcMain.handle("artwork:browse-matches", async (event, request = {}) => {
   const filenameContains = String(request.filenameContains ?? "")

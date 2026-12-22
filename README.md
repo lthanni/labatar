@@ -69,12 +69,10 @@ Updates are available for installed Windows builds. Development runs and unpacke
 
 ## Game artwork
 
-The **Artwork** section in Settings decodes encoded files from `data_packages` inside your selected game folder into
-character and support portraits—there is no separate artwork folder to choose. You should only
-need to import them once, or again when a game update adds new characters or supports. If the
-local portrait library has missing PNGs, Labatar shows a popup with a shortcut to the import button.
-The reader handles the supported type-6 portraits without Python or a separate tool clone.
-Imported art is saved under Electron user data, not in this repository.
+On startup, Labatar checks `data_packages` in your selected game folder and imports missing
+character portraits, support portraits, and HUD artwork. This includes portraits added by game
+updates. To refresh your entire artwork library, choose **Import game artwork** in
+**Settings → Artwork**. Imported artwork is saved under Electron user data on this computer.
 
 ## For contributors
 

@@ -50,7 +50,6 @@ export function ArtworkPanel({
       setSavedPortraits(result.savedPortraits);
       setFlowIconImported(result.flowIconImported);
       setPipsIconImported(result.pipsIconImported);
-      window.dispatchEvent(new Event("labatar-artwork-imported"));
       onImported();
     } catch (importError) {
       const message = importError instanceof Error ? importError.message : String(importError);
@@ -107,11 +106,9 @@ export function ArtworkPanel({
           <Typography variant="h6">Game artwork</Typography>
           <Typography variant="body2" color="text.secondary">
             Decode the game&apos;s encoded files to display character and support portraits and the
-            Flow and Pips icons, including the colored dots and Chi meter on combo cards. You should
-            only need to do this once, or again if a game update adds new characters or supports.
-            Missing artwork is imported from the data_packages folder in your selected game folder
-            when the app starts. Decoded artwork stays on this computer and is not added to the
-            repository.
+            Flow and Pips icons, including the colored dots and Chi meter on combo cards. Labatar
+            checks your selected game folder on startup and imports missing artwork, including
+            portraits added by game updates. Decoded artwork stays on this computer.
           </Typography>
         </div>
         <Stack direction="row" spacing={1}>

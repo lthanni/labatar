@@ -502,8 +502,9 @@ declare global {
       };
       artwork: {
         getStatus: () => Promise<{ ready: boolean; missing: string[] }>;
-        extract: () => Promise<{
+        extract: (request?: { missingOnly: boolean }) => Promise<{
           savedPortraits: number;
+          savedUiArtwork: number;
           flowIconImported: boolean;
           pipsIconImported: boolean;
         }>;
@@ -1283,6 +1284,7 @@ function App() {
   const [artworkStatusError, setArtworkStatusError] = useState(false);
   const [artworkPopupDismissed, setArtworkPopupDismissed] = useState(false);
   const [artworkStatusToken, setArtworkStatusToken] = useState(0);
+  const [artworkRevision, setArtworkRevision] = useState(0);
   const autoArtworkAttempts = useRef(new Set<string>());
   const autoArtworkActive = useRef(false);
   const [autoArtworkImporting, setAutoArtworkImporting] = useState(false);
@@ -1873,11 +1875,13 @@ function App() {
     }
   };
 
-  const artworkImported = () => {
+  const artworkImported = useCallback(() => {
+    window.dispatchEvent(new Event("labatar-artwork-imported"));
     setArtworkStatusToken((current) => current + 1);
+    setArtworkRevision((current) => current + 1);
     setArtworkPopupDismissed(false);
     refreshRecordings();
-  };
+  }, [refreshRecordings]);
 
   useEffect(() => {
     const artwork = window.electronAPI?.artwork;
@@ -1894,7 +1898,6 @@ function App() {
       !artwork ||
       !folder ||
       gameFolderStatus.issue ||
-      !artworkStatus?.missing.length ||
       autoArtworkActive.current ||
       autoArtworkAttempts.current.has(folder)
     ) {
@@ -1903,13 +1906,11 @@ function App() {
     autoArtworkAttempts.current.add(folder);
     autoArtworkActive.current = true;
     setAutoArtworkImporting(true);
-    setAutoArtworkMessage("Checking the game PAK files...");
     setAutoArtworkError(null);
     void artwork
-      .extract()
-      .then(() => {
-        window.dispatchEvent(new Event("labatar-artwork-imported"));
-        artworkImported();
+      .extract({ missingOnly: true })
+      .then(({ savedPortraits, savedUiArtwork }) => {
+        if (savedPortraits || savedUiArtwork) artworkImported();
       })
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -1920,7 +1921,7 @@ function App() {
         setAutoArtworkImporting(false);
         setAutoArtworkMessage(null);
       });
-  }, [artworkStatus?.missing.length, autoArtworkImporting, gameFolderStatus]);
+  }, [artworkImported, autoArtworkImporting, gameFolderStatus]);
 
   const previousRecordingActive = useRef(false);
   useEffect(() => {
@@ -2120,10 +2121,8 @@ function App() {
                 {replayImportMessage.text}
               </Alert>
             )}
-            {autoArtworkImporting && (
-              <Alert severity="info">
-                {autoArtworkMessage ?? "Importing missing game artwork..."}
-              </Alert>
+            {autoArtworkImporting && autoArtworkMessage && (
+              <Alert severity="info">{autoArtworkMessage}</Alert>
             )}
             {tab !== settingsTabIndex && autoArtworkError && (
               <Alert severity="warning" onClose={() => setAutoArtworkError(null)}>
@@ -2553,6 +2552,7 @@ function App() {
           >
             <CharactersPage
               active={tab === combosTabIndex}
+              artworkRevision={artworkRevision}
               guideComboStep={
                 tourMode && guideSteps[tourMode][tourStepIndex]?.destination === "combos"
                   ? tourStepIndex
